@@ -141,6 +141,16 @@
   .btn.primary{background:var(--teal);color:#fff;} .btn.primary:hover{background:var(--teal-d);}
   .btn.grey{background:#eef2f5;color:var(--ink);} .btn.grey:hover{background:#e2e8ee;}
   .btn.danger{background:var(--err-bg);color:var(--err);} .btn.danger:hover{background:#fbcaca;}
+  .btn:disabled{opacity:.3;cursor:default;}
+  .btn:disabled:hover{background:#eef2f5;}
+  /* putting the clinic list in the order you want the roster printed in */
+  .bk .grip{cursor:grab;color:#9aa8b5;font-size:16px;line-height:1;user-select:none;letter-spacing:-2px;}
+  .bk .ord{display:flex;flex-direction:column;gap:3px;}
+  .bk .ord .btn{padding:0 8px;font-size:10px;line-height:16px;}
+  .bk.dragging{opacity:.4;}
+  .bk.dropinto{box-shadow:0 -3px 0 0 var(--teal);}
+  .bk.moved{animation:movedflash 1.2s ease-out;}
+  @keyframes movedflash{from{background:#dcf2ef;border-color:var(--teal);}to{background:transparent;}}
   table.data{border-collapse:collapse;width:100%;font-size:13px;}
   table.data th,table.data td{border:1px solid var(--line);padding:7px 9px;text-align:left;}
   table.data th{background:#f1f5f8;font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);}
@@ -301,9 +311,10 @@
     </div>
     <div class="card">
       <h2>All clinics</h2>
-      <div class="desc">Every clinic in the roster. Use <b>Edit</b> to rename a clinic or change
-        its area, pool or shift times, or <b>Remove</b> to delete it. Removing a clinic also
-        clears its rows from every week.</div>
+      <div class="desc">Every clinic in the roster, in the order it is printed in. Drag a clinic
+        by its handle to move it, or use the <b>&#9650; &#9660;</b> arrows to move it one place at
+        a time. Use <b>Edit</b> to rename a clinic or change its area, pool or shift times, or
+        <b>Remove</b> to delete it. Removing a clinic also clears its rows from every week.</div>
       <div id="clList"></div>
     </div>
   </div>
@@ -434,6 +445,12 @@
         Editing lets you rename the clinic, change its area or pool, and adjust, add or remove
         shift times; the roster keeps up automatically. Removing a clinic clears its rows from
         every week.</p>
+      <p>The list is also the order the clinics are printed in, top to bottom. A clinic you add
+        starts at the bottom, so to move it somewhere better, drag it by the handle on its left,
+        or use the <b>&#9650; &#9660;</b> arrows to shift it one place at a time. On a phone use
+        the arrows &mdash; dragging needs a mouse. Moving a clinic only changes where it is
+        printed. Nobody comes off the roster, no slot opens or closes, and every note stays where
+        it was. The new order is shared with everyone.</p>
       <h3>8. Doctor leave</h3>
       <p>Once you have reviewed and approved a leave application, record it on the <b>Leave</b>
         tab &mdash; pick the permanent doctor and the first and last day off. The roster then marks that
@@ -1738,15 +1755,69 @@ function removeClinic(fac){
   state.holidays.forEach(hh=>{if(hh.clinics)hh.clinics=hh.clinics.filter(c=>c!==fac);});
   rebuildSlots();save();render();
 }
+// ---- the order clinics appear in ----
+// The roster grid draws its rows straight down state.slots, so this list *is* the
+// running order of the printed roster. A clinic added in the app lands at the end
+// of that array, which is why every new one turned up at the bottom of the grid.
+function facOrder(){
+  const o=[];
+  state.slots.forEach(s=>{ if(o.indexOf(s.facility)<0) o.push(s.facility); });
+  return o;
+}
+// Rebuild state.slots to match an order of facilities. Two things this must not do:
+// break a clinic's shifts apart (the grid prints the facility name only on the first
+// row of a run, so scattered shifts would repeat the name and read as separate
+// clinics), or reorder the shifts inside one. Nothing that was rostered can move
+// with this — weeks, closed cells and notes are all filed under the slot id, and
+// the ids are untouched. It is the running order and nothing else.
+function applyFacOrder(order){
+  const by={};
+  state.slots.forEach(s=>{ (by[s.facility]=by[s.facility]||[]).push(s); });
+  const out=[];
+  order.forEach(f=>{ if(by[f]){ out.push.apply(out,by[f]); delete by[f]; } });
+  // a clinic missing from the order keeps its shifts rather than being dropped
+  Object.keys(by).forEach(f=>{ out.push.apply(out,by[f]); });
+  state.slots=out;
+  rebuildSlots();
+}
+let justMovedFac=null;
+function moveClinic(fac,dir){
+  const facs=facOrder();
+  const i=facs.indexOf(fac), j=i+dir;
+  if(i<0||j<0||j>=facs.length) return;
+  facs.splice(j,0,facs.splice(i,1)[0]);
+  justMovedFac=fac;
+  applyFacOrder(facs);save();render();
+}
+// Dropping onto a clinic puts the dragged one in its place and pushes it down, which
+// is what the line drawn above the target during the drag is promising.
+function moveClinicTo(fac,target){
+  if(!fac||!target||fac===target) return;
+  const facs=facOrder();
+  const from=facs.indexOf(fac);
+  if(from<0) return;
+  facs.splice(from,1);
+  const to=facs.indexOf(target);
+  if(to<0) return;
+  facs.splice(to,0,fac);
+  justMovedFac=fac;
+  applyFacOrder(facs);save();render();
+}
 function renderClinics(){
   const el=document.getElementById("clList");
-  const facs=[];
-  SLOTS.forEach(s=>{if(facs.indexOf(s.facility)<0)facs.push(s.facility);});
-  if(facs.length===0){el.innerHTML="<div class='small'>No clinics yet.</div>";return;}
+  const facs=facOrder();
+  if(facs.length===0){el.innerHTML="<div class='small'>No clinics yet.</div>";justMovedFac=null;return;}
   let h="";
-  facs.forEach(f=>{
+  facs.forEach((f,i)=>{
     const slots=SLOTS.filter(s=>s.facility===f);
-    h+="<div class='bk'><div class='bd'><b>"+esc(f)+"</b> "+
+    if(!slots.length) return;
+    h+="<div class='bk"+(f===justMovedFac?" moved":"")+"' draggable='true' data-fac='"+esc(f)+"'>"+
+      "<span class='grip' title='Drag this clinic up or down the list'>&#8942;&#8942;</span>"+
+      "<span class='ord'>"+
+        "<button class='btn grey' data-up='"+esc(f)+"' title='Move up'"+(i===0?" disabled":"")+">&#9650;</button>"+
+        "<button class='btn grey' data-down='"+esc(f)+"' title='Move down'"+(i===facs.length-1?" disabled":"")+">&#9660;</button>"+
+      "</span>"+
+      "<div class='bd'><b>"+esc(f)+"</b> "+
       "<span class='pill'>"+esc(slots[0].location)+"</span> "+
       "<span class='pill'>"+esc(slots[0].pool)+"</span><br>"+
       "<span class='small'>"+slots.map(s=>esc(s.shift)+" ("+s.start+"-"+s.end+")").join("  ·  ")+"</span>"+
@@ -1755,11 +1826,48 @@ function renderClinics(){
       "<button class='btn danger' data-rmcl='"+esc(f)+"'>Remove</button></div>";
   });
   el.innerHTML=h;
+  justMovedFac=null;
   el.querySelectorAll("[data-edcl]").forEach(btn=>{
     btn.onclick=()=>openClinicEditor(btn.dataset.edcl);
   });
   el.querySelectorAll("[data-rmcl]").forEach(btn=>{
     btn.onclick=()=>removeClinic(btn.dataset.rmcl);
+  });
+  el.querySelectorAll("[data-up]").forEach(btn=>{
+    btn.onclick=()=>moveClinic(btn.dataset.up,-1);
+  });
+  el.querySelectorAll("[data-down]").forEach(btn=>{
+    btn.onclick=()=>moveClinic(btn.dataset.down,1);
+  });
+  // Dragging is the quick way down a list this long; the arrows do the same job one
+  // step at a time and are the ones that work on a phone, where dragging does not.
+  let dragFac=null;
+  el.querySelectorAll(".bk[data-fac]").forEach(card=>{
+    card.addEventListener("dragstart",e=>{
+      dragFac=card.dataset.fac;
+      card.classList.add("dragging");
+      if(e.dataTransfer){
+        e.dataTransfer.effectAllowed="move";
+        try{ e.dataTransfer.setData("text/plain",dragFac); }catch(_){}
+      }
+    });
+    card.addEventListener("dragend",()=>{
+      dragFac=null;card.classList.remove("dragging");
+      el.querySelectorAll(".dropinto").forEach(x=>x.classList.remove("dropinto"));
+    });
+    card.addEventListener("dragover",e=>{
+      if(!dragFac||dragFac===card.dataset.fac) return;
+      e.preventDefault();
+      if(e.dataTransfer) e.dataTransfer.dropEffect="move";
+      card.classList.add("dropinto");
+    });
+    card.addEventListener("dragleave",()=>card.classList.remove("dropinto"));
+    card.addEventListener("drop",e=>{
+      e.preventDefault();
+      card.classList.remove("dropinto");
+      const src=dragFac||(e.dataTransfer?e.dataTransfer.getData("text/plain"):"");
+      moveClinicTo(src,card.dataset.fac);
+    });
   });
 }
 let ceRows=[];
