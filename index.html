@@ -127,6 +127,9 @@
   .sg.lreq{border-left-color:var(--warn);background:#fffbeb;}
   .sg.lreq:hover{background:#fef3c7;}
   .sg.lreq .ic{color:var(--warn);}
+  .sg.phreq{border-left-color:#d4a72c;background:#fffdf3;}
+  .sg.phreq:hover{background:#fef3c7;}
+  .sg.phreq .ic{color:#92660a;font-size:12px;}
   .addnew{display:block;width:100%;padding:9px;margin-top:4px;background:#f8fafc;
     border:1px dashed var(--line);border-radius:9px;color:var(--teal-d);
     font-weight:700;font-size:12.5px;text-align:center;}
@@ -832,7 +835,7 @@ function timeToMin(t){const[h,m]=t.split(":").map(Number);return h*60+m;}
 function docByName(n){return state.doctors.find(d=>d.name===n);}
 function docByNameCI(n){const q=(n||"").trim().toLowerCase();
   return q?state.doctors.find(d=>d.name.toLowerCase()===q):undefined;}
-function permanentList(){return state.doctors.filter(d=>d.status==="Permanent");}
+function permanentList(){return state.doctors.filter(d=>d.status==="Permanent"&&!isPH(d.name));}
 function leaveFor(name,dateISO){
   return (state.leave||[]).find(l=>l.doctor===name&&dateISO>=l.from&&dateISO<=l.to)||null;
 }
@@ -887,6 +890,15 @@ function closedExportColour(){
   return v||CLOSED_DEFAULT;
 }
 function isPlaceholder(name){return /^locum(\s+(required|needed))?$/i.test(String(name||"").trim());}
+// "PH" in a cell means that shift is off for a public holiday. The team types it
+// straight into the roster rather than closing the slot, because a closed slot has
+// to be remembered and opened again afterwards. It is a marker, not a person: no
+// clashes, no hours, no checks, and "copy last week" never carries it forward,
+// because a holiday falls on one date only. It works whether or not "PH" is also
+// sitting in the doctor list.
+const PH_MARK = "PH";
+const PH_COLOUR = "#fef3c7";
+function isPH(name){return /^(p\.?\s*h\.?|public\s+holiday)$/i.test(String(name||"").trim());}
 // Every locum shares one colour, and that colour is part of the roster, so picking
 // it is saved and shared exactly like the closed-slot colour.
 function locumColour(){ return state.locumColor||LOCUM_DEFAULT; }
@@ -899,12 +911,15 @@ function chipInk(name){
   return relLum(rgb)>0.5 ? "" : "#f8fafc";
 }
 function colorFor(name){
+  if(isPH(name)) return PH_COLOUR;
   if(isPlaceholder(name)) return locumColour();
   const d=docByName(name);
   if(!d) return "#fecaca";
   if(d.status!=="Permanent") return locumColour();
   if(d.color) return d.color;
-  const idx=permanentList().findIndex(p=>p.name===name);
+  // Counted over every permanent entry, PH included, so leaving PH out of
+  // permanentList() does not shift anyone else's colour.
+  const idx=state.doctors.filter(p=>p.status==="Permanent").findIndex(p=>p.name===name);
   return PALETTE[idx%PALETTE.length];
 }
 
@@ -945,7 +960,7 @@ function setOpen(slotId,di,open){
 
 function getCommitments(name,di,date,excludeSlotId){
   const out=[];
-  if(isPlaceholder(name)) return out;
+  if(isPlaceholder(name)||isPH(name)) return out;
   const wk=curWeek();
   SLOTS.forEach(s=>{
     if(s.id===excludeSlotId) return;
@@ -1002,6 +1017,8 @@ function validateAll(){
         cellIssues[key].msgs.push(msg);
         summary.push({di,sev,text:DOW_S[di]+" · "+s.facility+" "+s.shift+" · "+name+" — "+msg});
       };
+      // A public holiday: nothing to check and nothing to chase.
+      if(isPH(name)) return;
       // Marked as needing a locum: no doctor checks apply, but keep it on the
       // list so it is chased up until a real name goes in.
       if(isPlaceholder(name)){addIssue("warn","still looking for a locum");return;}
@@ -1272,6 +1289,10 @@ function renderHeader(){
     d.getDate()+" "+MON[d.getMonth()]+" – "+e.getDate()+" "+MON[e.getMonth()]+" "+e.getFullYear();
   document.getElementById("wkPick").value=state.weekStart;
 }
+// The small orange note shown after a name, or after PH, when a cell has a remark.
+function rmkChip(rmk){
+  return "<span class='rmk' title='"+esc(rmk)+"' style='display:inline-block;margin-left:5px;padding:1px 5px;border-radius:4px;background:#fff7ed;border:1px solid #fdba74;color:#9a3412;font-size:10.5px;font-weight:700;vertical-align:middle;white-space:nowrap'>"+esc(rmk)+"</span>";
+}
 function renderRoster(){
   const dates=weekDates();
   const t=document.getElementById("rosterTable");
@@ -1288,6 +1309,11 @@ function renderRoster(){
     for(let di=0;di<7;di++){
       const name=getCell(s.id,di);
       const hol=holidayFor(s.facility,dates[di].iso);
+      if(isPH(name)){
+        const prm=getRemark(s.id,di);
+        h+="<td class='phcell' data-slot='"+esc(s.id)+"' data-di='"+di+"' title='"+
+          esc("Public holiday"+(hol?": "+hol.name:"")+(prm?" · "+prm:""))+"'>PH"+(prm?rmkChip(prm):"")+"</td>";continue;
+      }
       if(hol&&!name){
         h+="<td class='phcell' data-slot='"+esc(s.id)+"' data-di='"+di+"' title='"+
           esc("Public holiday: "+hol.name)+"'>PH</td>";continue;
@@ -1304,7 +1330,7 @@ function renderRoster(){
         inner="<span class='who' style='background:"+colorFor(name)+(_ink?";color:"+_ink:"")+"'>"+esc(name)+"</span>"; }
       else { inner="+"; }
       const rmk=getRemark(s.id,di);
-      if(rmk) inner+="<span class='rmk' title='"+esc(rmk)+"' style='display:inline-block;margin-left:5px;padding:1px 5px;border-radius:4px;background:#fff7ed;border:1px solid #fdba74;color:#9a3412;font-size:10.5px;font-weight:700;vertical-align:middle;white-space:nowrap'>"+esc(rmk)+"</span>";
+      if(rmk) inner+=rmkChip(rmk);
       const flag=iss?"<span class='flag'>"+(iss.sev==="err"?"✕":"⚠")+"</span>":"";
       const tip=iss?" title='"+esc(iss.msgs.join("; "))+"'":"";
       h+="<td class='"+cls+"' data-slot='"+esc(s.id)+"' data-di='"+di+"'"+tip+">"+inner+flag+"</td>";
@@ -1420,6 +1446,7 @@ function refreshModal(){
 function drawSuggestions(filter){
   const {slot,di,date}=modalCtx;
   const list=buildSuggestions(slot,di,date)
+    .filter(x=>!isPH(x.doc.name))
     .filter(x=>x.doc.name.toLowerCase().includes(filter.toLowerCase()));
   const cur=getCell(slot.id,di);
   const groups={ok:[],warn:[],err:[]};
@@ -1445,6 +1472,15 @@ function drawSuggestions(filter){
   if(!h) h="<div class='small' style='padding:14px 2px 8px'>No doctor matches that search.</div>";
   const typed=(filter||"").trim();
   const adding=document.getElementById("mAddBox").style.display!=="none";
+  // So is a public holiday. Built first so that "Locum required" lands above it.
+  if(!adding&&(!typed||"ph public holiday".indexOf(typed.toLowerCase())>=0)){
+    if(!list.length) h="";
+    h="<div class='sg phreq'>"+
+      "<span class='sw' style='width:15px;height:15px;border-radius:4px;display:inline-block;background:"+PH_COLOUR+";border:1px solid #fcd34d'></span>"+
+      "<div><div class='nm'>PH — public holiday"+(isPH(cur)?" <span class='tag'>current</span>":"")+"</div>"+
+      "<div class='rsn' style='color:#92660a'>no clinic this shift. Raises no checks, and is not copied into next week</div></div>"+
+      "<span class='ic'>PH</span></div>"+h;
+  }
   // "Locum required" sits above the doctors — it is a choice about the slot, not a person.
   if(!adding&&(!typed||LOCUM_WANTED.toLowerCase().indexOf(typed.toLowerCase())>=0)){
     h="<div class='sg lreq'>"+
@@ -1453,7 +1489,7 @@ function drawSuggestions(filter){
       "<div class='rsn' style='color:#b45309'>flag this slot as needing a locum — it stays on the checks list until a name goes in</div></div>"+
       "<span class='ic'>⚑</span></div>"+h;
   }
-  if(!adding){
+  if(!adding&&!isPH(typed)){
     h+="<button class='addnew' id='mAddNew'>+ "+
        (typed?'Add "'+esc(typed)+'" as a new doctor':"Add a new doctor")+"</button>";
   }
@@ -1465,6 +1501,13 @@ function drawSuggestions(filter){
   if(lreq) lreq.onclick=()=>{
     setOpen(modalCtx.slot.id,modalCtx.di,true);
     setCell(modalCtx.slot.id,modalCtx.di,LOCUM_WANTED);
+    setRemark(modalCtx.slot.id,modalCtx.di,document.getElementById("mRemark").value);
+    closeModal();save();render();
+  };
+  const phr=ml.querySelector(".sg.phreq");
+  if(phr) phr.onclick=()=>{
+    setOpen(modalCtx.slot.id,modalCtx.di,true);
+    setCell(modalCtx.slot.id,modalCtx.di,PH_MARK);
     setRemark(modalCtx.slot.id,modalCtx.di,document.getElementById("mRemark").value);
     closeModal();save();render();
   };
@@ -1534,7 +1577,7 @@ function commitInlineAdd(assign){
 function renderBookingForm(){
   const dsel=document.getElementById("bkDoc");
   if(dsel.dataset.n!=state.doctors.length){
-    dsel.innerHTML=state.doctors.map(d=>"<option>"+esc(d.name)+"</option>").join("");
+    dsel.innerHTML=state.doctors.filter(d=>!isPH(d.name)).map(d=>"<option>"+esc(d.name)+"</option>").join("");
     dsel.dataset.n=state.doctors.length;
   }
   const psel=document.getElementById("bkPlace");
@@ -2141,6 +2184,11 @@ function exportImage(kind){
     c.style.backgroundImage="none";
     c.style.backgroundColor=closedFill;
   });
+  // PH cells are striped on screen as well, so they get the same solid fill.
+  tbl.querySelectorAll("td.phcell").forEach(c=>{
+    c.style.backgroundImage="none";
+    c.style.backgroundColor=PH_COLOUR;
+  });
   tbl.querySelectorAll("th,td").forEach(c=>{c.style.position="static";});
   const wrap=document.createElement("div");
   wrap.id="expRoot";
@@ -2218,6 +2266,20 @@ function copyLastWeek(){
   state.weeks[state.weekStart]=JSON.parse(JSON.stringify(src));
   if(state.cellState[prev])
     state.cellState[state.weekStart]=JSON.parse(JSON.stringify(state.cellState[prev]));
+  // PH does not come across either: a public holiday falls on its own date, and
+  // carried a week on it would quietly mark an ordinary working day as closed.
+  // Those cells go back to empty, and a slot that was opened only to hold the PH
+  // goes back to its usual pattern.
+  const nw=state.weeks[state.weekStart], pcs=state.cellState[prev], ncs=state.cellState[state.weekStart];
+  Object.keys(nw).forEach(sid=>{
+    Object.keys(nw[sid]).forEach(di=>{
+      if(!isPH(nw[sid][di])) return;
+      delete nw[sid][di];
+      const k=sid+"__"+di;
+      if(pcs&&pcs[k]==="open"&&ncs) delete ncs[k];
+    });
+    if(!Object.keys(nw[sid]).length) delete nw[sid];
+  });
   // remarks deliberately do NOT come across. A remark records a one-off adjustment
   // for that shift on that date ("until 6pm", "Dr Kaamini 11-1pm"); carried into a
   // new week it would read as an instruction nobody agreed to. Anything already
