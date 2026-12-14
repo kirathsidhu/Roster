@@ -911,10 +911,11 @@ function chipInk(name){
   return relLum(rgb)>0.5 ? "" : "#f8fafc";
 }
 function colorFor(name){
-  if(isPH(name)) return PH_COLOUR;
   if(isPlaceholder(name)) return locumColour();
   const d=docByName(name);
-  if(!d) return "#fecaca";
+  // PH wears the colour of its own row in the doctor list, the one the team is
+  // used to seeing, and can be recoloured there. Yellow only if there is no row.
+  if(!d) return isPH(name)?PH_COLOUR:"#fecaca";
   if(d.status!=="Permanent") return locumColour();
   if(d.color) return d.color;
   // Counted over every permanent entry, PH included, so leaving PH out of
@@ -1309,11 +1310,6 @@ function renderRoster(){
     for(let di=0;di<7;di++){
       const name=getCell(s.id,di);
       const hol=holidayFor(s.facility,dates[di].iso);
-      if(isPH(name)){
-        const prm=getRemark(s.id,di);
-        h+="<td class='phcell' data-slot='"+esc(s.id)+"' data-di='"+di+"' title='"+
-          esc("Public holiday"+(hol?": "+hol.name:"")+(prm?" · "+prm:""))+"'>PH"+(prm?rmkChip(prm):"")+"</td>";continue;
-      }
       if(hol&&!name){
         h+="<td class='phcell' data-slot='"+esc(s.id)+"' data-di='"+di+"' title='"+
           esc("Public holiday: "+hol.name)+"'>PH</td>";continue;
@@ -1332,7 +1328,7 @@ function renderRoster(){
       const rmk=getRemark(s.id,di);
       if(rmk) inner+=rmkChip(rmk);
       const flag=iss?"<span class='flag'>"+(iss.sev==="err"?"✕":"⚠")+"</span>":"";
-      const tip=iss?" title='"+esc(iss.msgs.join("; "))+"'":"";
+      const tip=iss?" title='"+esc(iss.msgs.join("; "))+"'":(isPH(name)?" title='Public holiday'":"");
       h+="<td class='"+cls+"' data-slot='"+esc(s.id)+"' data-di='"+di+"'"+tip+">"+inner+flag+"</td>";
     }
     h+="</tr>";
@@ -1476,7 +1472,7 @@ function drawSuggestions(filter){
   if(!adding&&(!typed||"ph public holiday".indexOf(typed.toLowerCase())>=0)){
     if(!list.length) h="";
     h="<div class='sg phreq'>"+
-      "<span class='sw' style='width:15px;height:15px;border-radius:4px;display:inline-block;background:"+PH_COLOUR+";border:1px solid #fcd34d'></span>"+
+      "<span class='sw' style='width:15px;height:15px;border-radius:4px;display:inline-block;background:"+colorFor(PH_MARK)+"'></span>"+
       "<div><div class='nm'>PH — public holiday"+(isPH(cur)?" <span class='tag'>current</span>":"")+"</div>"+
       "<div class='rsn' style='color:#92660a'>no clinic this shift. Raises no checks, and is not copied into next week</div></div>"+
       "<span class='ic'>PH</span></div>"+h;
